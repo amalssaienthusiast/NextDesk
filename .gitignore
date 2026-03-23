@@ -1,0 +1,25 @@
+# Python cache
+**/__pycache__/
+*.py[cod]
+
+# Virtual envs
+venv/
+.venv/
+
+# Env files
+.env
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Session files
+session-*.md
+
+venv/
+nexdesk-backend/venv/
+__pycache__/

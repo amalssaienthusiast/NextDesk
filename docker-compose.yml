@@ -1,0 +1,130 @@
+# NexDesk Docker Compose
+# Run: docker-compose up --build
+
+version: "3.9"
+
+services:
+  # ============================================
+  # PostgreSQL Database
+  # ============================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: nexdesk-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nexdesk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nexdesk_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-nexdesk}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexdesk}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================
+  # Redis (Caching, Queuing, Pub/Sub)
+  # ============================================
+  redis:
+    image: redis:7-alpine
+    container_name: nexdesk-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================
+  # NexDesk Backend API
+  # ============================================
+  backend:
+    build:
+      context: ./nexdesk-backend
+      dockerfile: Dockerfile
+    container_name: nexdesk-api
+    restart: unless-stopped
+    user: root
+    command: >
+      sh -c "chown -R 1000:1000 /app/chroma_db && uvicorn main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "8000:8000"
+    environment:
+      # Database
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nexdesk}:${POSTGRES_PASSWORD:-nexdesk_secret}@postgres:5432/${POSTGRES_DB:-nexdesk}
+      
+      # Redis
+      REDIS_URL: redis://redis:6379/0
+      
+      # AI Keys (from .env file)
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      
+      # AWS (optional)
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-anthropic.claude-3-5-sonnet-20241022-v2:0}
+      USE_AWS: ${USE_AWS:-false}
+
+      # ChromaDB persistence
+      CHROMA_PERSISTENT: ${CHROMA_PERSISTENT:-true}
+      CHROMA_PERSIST_DIR: ${CHROMA_PERSIST_DIR:-/app/chroma_db}
+      
+      # App
+      SECRET_KEY: ${SECRET_KEY:-nexdesk_docker_secret_change_me}
+      ALGORITHM: ${ALGORITHM:-HS256}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      
+      # Python
+      PYTHONUNBUFFERED: 1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      # Mount for ChromaDB persistence (RAG vector store)
+      - chroma_data:/app/chroma_db
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+
+  # ============================================
+  # (Optional) Frontend - uncomment when ready
+  # ============================================
+  # frontend:
+  #   build:
+  #     context: ./nexdesk-frontend
+  #     dockerfile: Dockerfile
+  #   container_name: nexdesk-frontend
+  #   restart: unless-stopped
+  #   ports:
+  #     - "3000:3000"
+  #   environment:
+  #     NEXT_PUBLIC_API_URL: http://backend:8000
+  #   depends_on:
+  #     - backend
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  chroma_data:
+    driver: local
+
+networks:
+  default:
+    name: nexdesk-network
